@@ -10,6 +10,7 @@ Replaces the Rust backend functions from src-tauri/src/lib.rs:
 
 from __future__ import annotations
 
+import codecs
 import os
 from dataclasses import dataclass
 from datetime import datetime
@@ -212,18 +213,22 @@ def read_file_content(file_path: str) -> str:
     if not data:
         return ""
 
+    is_truncated = len(data) > max_read
+
     # Try UTF-8 decode
     try:
-        text = data.decode("utf-8")
-        if len(data) > max_read:
-            # Truncate to max_read at a safe boundary
-            truncated = text[:max_read]
-            return (
-                f"{truncated}\n\n"
-                "[WARNING: File contents truncated to 12KB to ensure lightning-fast generation]"
-            )
-        return text
+        # Incremental decode with final=False drops an incomplete character at
+        # the cut, while an incomplete character at the real end still raises.
+        decoder = codecs.getincrementaldecoder("utf-8")()
+        text = decoder.decode(data[:max_read], final=not is_truncated)
     except UnicodeDecodeError:
         # Binary file — extract printable strings
         strings = _extract_printable_strings(data)
         return f"[Binary file detected. Extracted readable strings:]\n{strings}"
+
+    if is_truncated:
+        return (
+            f"{text}\n\n"
+            "[WARNING: File contents truncated to 12KB to ensure lightning-fast generation]"
+        )
+    return text
